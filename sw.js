@@ -3,11 +3,11 @@
    النسخة 3: تعرض المخزَّن فورًا وتحدّث في الخلفية، وتخزّن الخطوط.
 
    عند رفع تحديث مستقبلًا: غيّر الرقم في السطر التالي فقط
-   (hisas-v31 ← hisas-v32) ليأخذ الجوال النسخة الجديدة.
+   (hisas-v32 ← hisas-v33) ليأخذ الجوال النسخة الجديدة.
    ملاحظة: التحديث يُثبَّت في الخلفية فور الفتح، ويعرض التطبيق وقتها
    شريط «يوجد تحديث» فورًا — لا داعي لانتظار فتح ثانٍ.
    ============================================================ */
-const CACHE = "hisas-v31";
+const CACHE = "hisas-v32";
 
 const SHELL = [
   "./",
@@ -25,7 +25,9 @@ const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 self.addEventListener("install", e => {
   e.waitUntil(
     caches.open(CACHE)
-      .then(c => Promise.allSettled(SHELL.map(u => c.add(u))))
+      /* cache:"reload" يتجاوز ذاكرة المتصفح (GitHub Pages يحفظ الملفات 10 دقائق)،
+         وإلا قد يُثبَّت التحديث الجديد فوق نسخة قديمة من الصفحة */
+      .then(c => Promise.allSettled(SHELL.map(u => c.add(new Request(u, { cache: "reload" })))))
       .then(() => self.skipWaiting())
   );
 });
@@ -39,9 +41,10 @@ self.addEventListener("activate", e => {
 });
 
 /* يعرض المخزَّن فورًا، ويجلب التحديث في الخلفية للفتح القادم */
-function staleWhileRevalidate(req, fallback) {
+function staleWhileRevalidate(req, fallback, fresh) {
   return caches.match(req).then(hit => {
-    const net = fetch(req)
+    /* ملفات التطبيق نفسها تُجلب بتحقّق من الخادم (no-cache) كي لا يعيد المتصفح نسخة قديمة */
+    const net = fetch(req, fresh ? { cache: "no-cache" } : undefined)
       .then(res => {
         if (res && (res.ok || res.type === "opaque")) {
           const copy = res.clone();
@@ -72,5 +75,5 @@ self.addEventListener("fetch", e => {
 
   const p = url.pathname;
   const isPage = req.mode === "navigate" || p.endsWith("/") || p.endsWith("/index.html");
-  e.respondWith(staleWhileRevalidate(req, isPage ? "./index.html" : null));
+  e.respondWith(staleWhileRevalidate(req, isPage ? "./index.html" : null, true));
 });
