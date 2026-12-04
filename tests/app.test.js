@@ -1180,3 +1180,77 @@ test("اختيار الطالب: زر السهم يعرض كل الطلاب مه
   d.getElementById("f-cancel").click();
   assert.deepEqual(app.errors, []);
 });
+
+/* ===== كشف الحسابات PDF ===== */
+function accountsApp(app) {
+  const { t, w } = app;
+  addLesson(app, { student: "نايف", date: "2026-10-20" });
+  addLesson(app, { student: "محمد", date: "2026-10-21", from: "19:00" });
+  addLesson(app, { student: "بلا حساب", date: "2026-10-22", from: "20:00" });
+  const m = t.money();
+  m.due["نايف"] = 210; m.paid["نايف"] = 210; m.due["محمد"] = 300; m.paid["محمد"] = 100;
+  m.pays.push({ id: "p1", student: "نايف", amount: 210, date: "2026-10-05" }, { id: "p2", student: "محمد", amount: 100, date: "2026-11-02" });
+  m.chg = [{ id: "c1", student: "محمد", amount: 40, date: "2026-11-01" }];
+  t.setTab("pay"); w.render();
+}
+
+test("كشف الحسابات: النموذج يضم من لهم حسابات فقط، مَن عليه مبلغ أولًا، والإجماليات صحيحة", async () => {
+  const app = await loadApp();
+  accountsApp(app);
+  const m = plain(app.w.accountsModel());
+  assert.deepEqual(m.students.map(s => s.name), ["محمد", "نايف"]);
+  assert.equal(m.students[0].rest, 200);
+  assert.deepEqual(m.students[0].led.map(x => x.t + x.date), ["p2026-11-02", "c2026-11-01"]);
+  assert.deepEqual([m.tot.due, m.tot.paid, m.tot.rest, m.tot.owing], [510, 310, 200, 1]);
+  assert.ok(app.d.getElementById("acc-pdf"), "زر التحميل ظاهر في الحسابات");
+  assert.deepEqual(app.errors, []);
+});
+
+test("كشف الحسابات: يُبنى ملف PDF صالح، ويتوزّع السجل الطويل على صفحات", async () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const { jsPDF } = require("jspdf");
+  const b64 = f => fs.readFileSync(path.join(__dirname, "..", "vendor", f)).toString("base64");
+  const fonts = { regular: b64("kufi-Regular.ttf"), bold: b64("kufi-Bold.ttf") };
+  const app = await loadApp();
+  accountsApp(app);
+  const one = app.w.makeAccountsPdf(jsPDF, fonts, app.w.accountsModel());
+  assert.equal(one.getNumberOfPages(), 1);
+  const bytes = Buffer.from(one.output("arraybuffer"));
+  assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+  assert.ok(bytes.length > 20000, "الخط مضمَّن في الملف");
+  const m = app.t.money();
+  for (let i = 0; i < 60; i++) m.pays.push({ id: "x" + i, student: "محمد", amount: 5, date: "2026-09-" + String(1 + (i % 28)).padStart(2, "0") });
+  const many = app.w.makeAccountsPdf(jsPDF, fonts, app.w.accountsModel());
+  assert.ok(many.getNumberOfPages() >= 3, "سجل طويل = صفحات متعددة");
+  assert.deepEqual(app.errors, []);
+});
+
+test("كشف الحسابات: الزر يحمّل المكتبة والخط ثم ينزّل ملفًا باسم مؤرَّخ، وبلا حسابات يعرض رسالة", async () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const { jsPDF } = require("jspdf");
+  const empty = await loadApp();
+  addLesson(empty, { student: "نايف", date: "2026-10-20" });
+  empty.t.setTab("pay"); empty.w.render();
+  await empty.w.exportAccountsPdf(empty.d.getElementById("acc-pdf"));
+  assert.ok(empty.d.getElementById("acc-msg").textContent.includes("لا حسابات"));
+
+  const app = await loadApp();
+  const { d, w } = app;
+  accountsApp(app);
+  w.jspdf = { jsPDF };
+  const asked = [];
+  w.fetch = async (u) => { asked.push(String(u)); const b = fs.readFileSync(path.join(__dirname, "..", String(u).replace("./", ""))); return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+  w.URL.createObjectURL = () => "blob:test"; w.URL.revokeObjectURL = () => {};
+  const saved = [];
+  w.HTMLAnchorElement.prototype.click = function () { saved.push(this.download); };
+  const btn = d.getElementById("acc-pdf");
+  await w.exportAccountsPdf(btn);
+  assert.deepEqual(asked, ["./vendor/kufi-Regular.ttf", "./vendor/kufi-Bold.ttf"]);
+  assert.equal(saved.length, 1);
+  assert.match(saved[0], /^كشف-الحسابات-\d{2}-\d{2}-\d{4}\.pdf$/);
+  assert.equal(btn.disabled, false, "الزر يعود بعد الانتهاء");
+  assert.ok(d.getElementById("acc-msg").textContent.includes("جُهّز الملف"));
+  await w.exportAccountsPdf(btn);
+  assert.equal(asked.length, 2, "الخط لا يُحمَّل مرتين");
+  assert.deepEqual(app.errors, []);
+});

@@ -554,6 +554,9 @@ img,svg,canvas{max-width:100%;height:auto}
 .legend span{font-size:11.5px;color:var(--ink-soft);display:inline-flex;align-items:center;gap:5px}
 .legend i{width:8px;height:8px;border-radius:50%;display:block}
 
+.accx{margin:12px 0 12px}
+.accx .minibtn{width:100%;min-height:46px}
+.accx .hint{margin:8px 0 0;text-align:start}
 /* اختيار الطالب في نموذج الحصة: قائمة الطلاب السابقين تحت الحقل، مع بقاء الكتابة الحرة */
 .pickwrap{position:relative}
 .pickwrap input{padding-inline-end:52px}
@@ -1754,6 +1757,155 @@ function incomeCard(){
   </section>`;
 }
 
+/* ============ كشف الحسابات PDF (كل الطلاب في ملف واحد) ============
+   يُبنى داخل المتصفح بمكتبة jsPDF وخط Noto Kufi Arabic المضمَّن (يُحمَّلان عند أول ضغطة فقط).
+   صفحات بحجم شاشة الجوال (120×213 مم) وعمود واحد. كل رقم أو تاريخ في خانة مستقلة عن النص العربي،
+   لأن خلطهما في سطر واحد يربك ترتيب الاتجاه في PDF. */
+const PDF_C = {head:"#493463", acc:"#C998B2", bg:"#FCF9FB", box:"#EEEAF2", ink:"#38323F", soft:"#746C80",
+               line:"#DDD6E6", owed:"#B3261E", ok:"#2E7D32", white:"#FFFFFF"};
+const dmy = ds => String(ds||"").slice(8,10)+"/"+String(ds||"").slice(5,7)+"/"+String(ds||"").slice(0,4);
+/* نموذج البيانات: الطلاب الذين لهم مستحق أو مدفوع أو سجل، مَن عليه مبلغ أولًا */
+function accountsModel(){
+  const students = allStudents().map(n=>{
+    const due = dueOf(n), paid = Number(money.paid[n])||0, hasDue = due > 0;
+    const sub = studentSubjects(n)[0];
+    return {name:n, due, paid, hasDue, rest: hasDue ? due - paid : 0, arch:!!archived[n],
+            sub: sub ? gradeOf(sub.grade).l+" · "+subjOf(sub.subj).l : "",
+            led: ledgerOf(n).map(x=>({t:x.t, date:x.date, amount:Number(x.amount)||0}))};
+  }).filter(x=>x.due > 0 || x.paid > 0 || x.led.length)
+    .sort((a,b)=>(b.rest > 0.0005) - (a.rest > 0.0005) || b.rest - a.rest || a.name.localeCompare(b.name,"ar"));
+  const tot = {due:0, paid:0, rest:0, owing:0};
+  students.forEach(x=>{ tot.due += x.due; tot.paid += x.paid; if(x.hasDue) tot.rest += x.rest; if(x.rest > 0.0005) tot.owing++; });
+  return {date:TODAY, students, tot};
+}
+function makeAccountsPdf(JsPDF, fonts, model){
+  const W = 120, H = 213, M = 8, R = W - M, IN = W - 2*M, FOOT = 12;
+  const doc = new JsPDF({unit:"mm", format:[W, H], compress:true});
+  doc.addFileToVFS("kufi-Regular.ttf", fonts.regular); doc.addFont("kufi-Regular.ttf", "Kufi", "normal", undefined, "Identity-H");
+  doc.addFileToVFS("kufi-Bold.ttf", fonts.bold);       doc.addFont("kufi-Bold.ttf", "Kufi", "bold", undefined, "Identity-H");
+  doc.setProperties({title:"كشف الحسابات", subject:"جدول الحصص الخارجية"});
+  let y = 0;
+  const T = (txt, x, yy, o) => {
+    o = o || {};
+    doc.setFont("Kufi", o.bold ? "bold" : "normal"); doc.setFontSize(o.size || 11); doc.setTextColor(o.color || PDF_C.ink);
+    doc.text(String(txt), x, yy, {align:o.align || "right"});
+  };
+  const box = (x, yy, w, h, fill, stroke) => {
+    doc.setFillColor(fill); if(stroke){ doc.setDrawColor(stroke); doc.setLineWidth(0.25); }
+    doc.roundedRect(x, yy, w, h, 2.5, 2.5, stroke ? "FD" : "F");
+  };
+  const newPage = first => { if(!first) doc.addPage([W, H]); doc.setFillColor(PDF_C.bg); doc.rect(0, 0, W, H, "F"); y = M + 2; };
+  const need = h => { if(y + h > H - FOOT){ newPage(false); return true; } return false; };
+
+  /* --- الرأس والملخص --- */
+  newPage(true);
+  T("كشف الحسابات", R, y + 8, {size:19, bold:true, color:PDF_C.head});
+  T(dmy(model.date), M, y + 7.5, {size:11, color:PDF_C.soft, align:"left"});
+  T("جدول الحصص الخارجية", R, y + 15, {size:9.5, color:PDF_C.soft});
+  T("المبالغ بالدينار الكويتي", M, y + 15, {size:9.5, color:PDF_C.soft, align:"left"});
+  doc.setDrawColor(PDF_C.acc); doc.setLineWidth(0.7); doc.line(M, y + 19, R, y + 19);
+  y += 25;
+  box(M, y, IN, 38, PDF_C.box);
+  const half = IN / 2;
+  const cell = (col, row, label, val, color) => {
+    const x = R - 5 - col * half, yy = y + 9 + row * 17;
+    T(label, x, yy, {size:9.5, color:PDF_C.soft});
+    T(val, x, yy + 8, {size:15, bold:true, color:color || PDF_C.head});
+  };
+  cell(0, 0, "إجمالي المستحق", kd(model.tot.due));
+  cell(1, 0, "إجمالي المدفوع", kd(model.tot.paid));
+  cell(0, 1, "إجمالي المتبقي", kd(model.tot.rest), model.tot.rest > 0.0005 ? PDF_C.owed : PDF_C.ok);
+  cell(1, 1, "طلاب عليهم مبالغ", String(model.tot.owing)+" / "+String(model.students.length));
+  y += 46;
+  T("حسابات الطلاب", R, y, {size:13, bold:true, color:PDF_C.head});
+  y += 6;
+
+  /* --- بطاقة لكل طالب ثم سجله --- */
+  const TOP = 31, HEAD = 7.5, ROW = 7.2, third = IN / 3;
+  const ledHead = () => {
+    doc.setFillColor(PDF_C.box); doc.rect(M, y, IN, HEAD, "F");
+    T("التاريخ", R - 4, y + 5.1, {size:9, bold:true, color:PDF_C.head});
+    T("النوع", R - 4 - third - 6, y + 5.1, {size:9, bold:true, color:PDF_C.head});
+    T("المبلغ", M + 4, y + 5.1, {size:9, bold:true, color:PDF_C.head, align:"left"});
+    y += HEAD;
+  };
+  model.students.forEach(st=>{
+    need(TOP + (st.led.length ? HEAD + ROW : 8) + 2);
+    box(M, y, IN, TOP, PDF_C.white, PDF_C.line);
+    T(st.name, R - 4, y + 8.5, {size:13.5, bold:true, color:PDF_C.head});
+    const sub = [st.sub, st.arch ? "مؤرشف" : ""].filter(Boolean).join(" · ");
+    if(sub) T(sub, R - 4, y + 14.5, {size:9.5, color:PDF_C.soft});
+    doc.setDrawColor(PDF_C.line); doc.setLineWidth(0.2); doc.line(M + 4, y + 17.5, R - 4, y + 17.5);
+    const stat = (i, label, val, color) => {
+      const x = R - 4 - i * third;
+      T(label, x, y + 22.3, {size:8.8, color:PDF_C.soft});
+      T(val, x, y + 28, {size:12, bold:true, color:color || PDF_C.ink});
+    };
+    stat(0, "المستحق", kd(st.due));
+    stat(1, "المدفوع", kd(st.paid));
+    stat(2, "المتبقي", st.hasDue ? kd(st.rest) : "—", st.hasDue ? (st.rest > 0.0005 ? PDF_C.owed : PDF_C.ok) : PDF_C.soft);
+    y += TOP;
+    if(!st.led.length){
+      T("لا دفعات ولا مبالغ مسجَّلة بتاريخ", R - 4, y + 5.5, {size:9, color:PDF_C.soft});
+      y += 8;
+    } else {
+      ledHead();
+      st.led.forEach(x=>{
+        if(need(ROW)){ T(st.name, R - 4, y + 4, {size:10, bold:true, color:PDF_C.head}); T("تابع", M + 4, y + 4, {size:9, color:PDF_C.soft, align:"left"}); y += 7; ledHead(); }
+        T(dmy(x.date), R - 4, y + 5, {size:10.5});
+        T(x.t === "p" ? "دفعة" : "حصص", R - 4 - third - 6, y + 5, {size:10.5, color: x.t === "p" ? PDF_C.ok : PDF_C.head});
+        T((x.t === "p" ? "" : "+") + kd(x.amount), M + 4, y + 5, {size:10.5, bold:true, align:"left"});
+        doc.setDrawColor(PDF_C.line); doc.setLineWidth(0.15); doc.line(M, y + ROW, R, y + ROW);
+        y += ROW;
+      });
+    }
+    y += 6;
+  });
+
+  /* --- ترقيم الصفحات --- */
+  const n = doc.getNumberOfPages();
+  for(let i = 1; i <= n; i++){ doc.setPage(i); T(i+" / "+n, W/2, H - 5, {size:9, color:PDF_C.soft, align:"center"}); }
+  return doc;
+}
+let _pdfFonts = null;
+function loadScriptOnce(src){
+  return new Promise((res, rej)=>{
+    const s = document.createElement("script"); s.src = src; s.onload = ()=>res(); s.onerror = ()=>rej(new Error("script"));
+    document.head.appendChild(s);
+  });
+}
+async function fetchB64(url){
+  const r = await fetch(url); if(!r.ok) throw new Error("font");
+  const buf = new Uint8Array(await r.arrayBuffer()); let bin = "";
+  for(let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function exportAccountsPdf(btn){
+  const msg = document.getElementById("acc-msg");
+  const say = t => { if(msg){ msg.textContent = t; msg.hidden = !t; } };
+  const model = accountsModel();
+  if(!model.students.length){ say("لا حسابات مسجَّلة بعد: اكتب مستحقًا أو سجّل دفعة أولًا."); return; }
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "جارٍ تجهيز الملف…"; say("");
+  try{
+    if(!(window.jspdf && window.jspdf.jsPDF)) await loadScriptOnce("./vendor/jspdf.umd.min.js");
+    if(!_pdfFonts) _pdfFonts = {regular: await fetchB64("./vendor/kufi-Regular.ttf"), bold: await fetchB64("./vendor/kufi-Bold.ttf")};
+    const blob = makeAccountsPdf(window.jspdf.jsPDF, _pdfFonts, model).output("blob");
+    const name = "كشف-الحسابات-"+dmy(model.date).replace(/\//g,"-")+".pdf";
+    let shared = false;
+    try{
+      const file = new File([blob], name, {type:"application/pdf"});
+      if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:"كشف الحسابات"}); shared = true; }
+    }catch(e){ if(e && e.name === "AbortError") shared = true; }      // أغلق المستخدم نافذة المشاركة: لا تنزيل إضافي
+    if(!shared){
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    }
+    say("جُهّز الملف: "+model.students.length+" طالب.");
+  }catch(e){
+    say("تعذّر تجهيز الملف. تأكد من الاتصال بالإنترنت أول مرة ثم أعد المحاولة.");
+  }finally{ btn.disabled = false; btn.textContent = label; }
+}
+
 /* ---------- تبويب الحسابات ---------- */
 function renderPay(){
   const names = allStudents();
@@ -1773,7 +1925,8 @@ function renderPay(){
     <div class="tile"><div class="v num" style="font-size:20px">${kd(tPaid)}</div><div class="k">إجمالي المدفوع</div></div>
     <div class="tile"><div class="v num" style="font-size:20px;color:${rest>0.0005?"var(--warn)":"var(--chem)"}">${kd(rest)}</div><div class="k">إجمالي المتبقي</div></div>
     <div class="tile"><div class="v num">${owing}</div><div class="k">طلاب عليهم مبالغ</div></div>
-  </div>` + incomeCard();
+  </div>` + (names.length ? `<div class="accx"><button class="minibtn solid" type="button" id="acc-pdf">تحميل كشف الحسابات PDF</button>
+    <p class="hint" id="acc-msg" role="status" hidden></p></div>` : "") + incomeCard();
 
   html = searchBox() + html;
 
@@ -1853,6 +2006,8 @@ function renderPay(){
     b.setAttribute("aria-expanded", open);
     b.nextElementSibling.hidden = !open;
   });
+  const accPdf = document.getElementById("acc-pdf");
+  if(accPdf) accPdf.onclick = ()=>exportAccountsPdf(accPdf);
   main.querySelectorAll("[data-led]").forEach(b=>b.onclick=()=>{
     const k = b.dataset.led, open = !state.ledOpen.has(k);
     if(open) state.ledOpen.add(k); else state.ledOpen.delete(k);

@@ -8,6 +8,7 @@
     "test": "npm run check && node --test tests/*.test.js"
   },
   "devDependencies": {
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "jspdf": "^2.5.2"
   }
 }
