@@ -1115,3 +1115,68 @@ test("سجل الدفعات والمبالغ في بطاقة الطالب: مط�
   assert.equal(d.querySelectorAll(".stu-card .paylist > div").length, 2);
   assert.deepEqual(app.errors, []);
 });
+
+/* ===== اختيار الطالب من السابقين في نموذج الحصة ===== */
+async function pickerApp() {
+  const app = await loadApp();
+  const { d, w } = app;
+  addLesson(app, { student: "سلمى", date: "2026-09-20", from: "18:15", dur: 120 });
+  // سلمى: الثاني عشر · فيزياء
+  const ls = app.t.lessons(); ls[0] = Object.assign({}, ls[0], { grade: "12", subj: "phys", ts: 5 }); w.bumpMemo();
+  addLesson(app, { student: "سالم", date: "2026-09-21", from: "16:00" });
+  d.querySelector("[data-add]").click();
+  return app;
+}
+const fireEv = (app, el, type) => el.dispatchEvent(new app.w.Event(type, { bubbles: true }));
+
+test("اختيار الطالب: القائمة تظهر عند التركيز، والاختيار يملأ الاسم والصف والمادة والوقت", async () => {
+  const app = await pickerApp();
+  const { d } = app;
+  const inp = d.getElementById("f-student"), box = d.getElementById("f-sugg");
+  assert.equal(box.hidden, true);
+  fireEv(app, inp, "focus");
+  assert.equal(box.hidden, false);
+  const opts = [...box.querySelectorAll("[data-pick]")];
+  assert.deepEqual(opts.map(o => o.dataset.pick).sort(), ["سالم", "سلمى"].sort());
+  const salma = opts.find(o => o.dataset.pick === "سلمى");
+  assert.ok(salma.textContent.includes("الثاني عشر") && salma.textContent.includes("فيزياء"), "الصف والمادة ظاهران في القائمة");
+  salma.click();
+  assert.equal(inp.value, "سلمى");
+  assert.equal(box.hidden, true, "تُغلق بعد الاختيار");
+  assert.equal(d.querySelector('#f-grade [aria-pressed="true"]').dataset.v, "12", "الصف يُضبط تلقائيًا");
+  assert.equal(d.querySelector('#f-subj [aria-pressed="true"]').dataset.v, "phys", "المادة تُضبط تلقائيًا");
+  assert.equal(d.getElementById("f-from").value, "18:15");
+  d.getElementById("f-cancel").click();
+  assert.deepEqual(app.errors, []);
+});
+
+test("اختيار الطالب: الكتابة تصفّي القائمة، واسم جديد يُحفظ كطالب جديد", async () => {
+  const app = await pickerApp();
+  const { d, t } = app;
+  const inp = d.getElementById("f-student"), box = d.getElementById("f-sugg");
+  inp.value = "سل"; fireEv(app, inp, "input");
+  assert.deepEqual([...box.querySelectorAll("[data-pick]")].map(o => o.dataset.pick), ["سلمى"]);
+  inp.value = "خالد"; fireEv(app, inp, "input");
+  assert.equal(box.hidden, true, "لا مطابقة = لا قائمة");
+  d.getElementById("f-date").value = "2026-09-25";
+  d.getElementById("f-save").click();
+  assert.ok(t.lessons().some(l => l.student === "خالد"), "اسم جديد يُحفظ");
+  assert.deepEqual(app.errors, []);
+});
+
+test("اختيار الطالب: زر السهم يعرض كل الطلاب مهما كان المكتوب، ويغلقها بضغطة ثانية أو باللمس خارجها", async () => {
+  const app = await pickerApp();
+  const { d } = app;
+  const inp = d.getElementById("f-student"), box = d.getElementById("f-sugg"), btn = d.getElementById("f-pick");
+  inp.value = "خالد";
+  btn.click();
+  assert.equal(box.hidden, false);
+  assert.equal(box.querySelectorAll("[data-pick]").length, 2);
+  btn.click();
+  assert.equal(box.hidden, true);
+  btn.click();
+  fireEv(app, d.getElementById("f-note"), "pointerdown");
+  assert.equal(box.hidden, true, "اللمس خارجها يغلقها");
+  d.getElementById("f-cancel").click();
+  assert.deepEqual(app.errors, []);
+});
