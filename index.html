@@ -554,6 +554,21 @@ img,svg,canvas{max-width:100%;height:auto}
 .legend span{font-size:11.5px;color:var(--ink-soft);display:inline-flex;align-items:center;gap:5px}
 .legend i{width:8px;height:8px;border-radius:50%;display:block}
 
+/* اختيار الطالب في نموذج الحصة: قائمة الطلاب السابقين تحت الحقل، مع بقاء الكتابة الحرة */
+.pickwrap{position:relative}
+.pickwrap input{padding-inline-end:52px}
+.pickbtn{position:absolute;inset-inline-end:4px;top:50%;transform:translateY(-50%);width:44px;height:44px;border:0;background:transparent;
+  display:flex;align-items:center;justify-content:center;border-radius:10px}
+.pickbtn[aria-expanded="true"] .chev{transform:rotate(-135deg);margin-bottom:-2px}
+.sugg{margin-top:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);max-height:232px;overflow-y:auto;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sugg button{width:100%;display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:9px 12px;min-height:48px;text-align:start}
+.sugg button + button{border-top:1px solid var(--line-soft)}
+.sugg button:active{background:var(--surface-2)}
+.sugg b{flex:1;min-width:0;font-family:var(--font-d);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sugg small{flex-shrink:0;font-size:11.5px;color:var(--ink-soft)}
+.sugg .sg-dot{flex-shrink:0;width:8px;height:8px;border-radius:50%}
+.sugg .sg-empty{padding:10px 12px;font-size:12.5px;color:var(--ink-soft);margin:0}
 /* سجل الدفعات والمبالغ في بطاقة الطالب: مطوي ويُفتح بالضغط */
 .led-row{width:100%;display:flex;align-items:center;gap:8px;border:0;border-top:1px solid var(--line-soft);background:transparent;
   margin-top:10px;padding:10px 0 4px;min-height:44px;text-align:start;font-family:var(--font-d);font-size:12.5px;color:var(--ink-soft)}
@@ -673,7 +688,12 @@ body{background:var(--bg)}
     </div>
     <div class="field">
       <label for="f-student">اسم الطالب</label>
-      <input type="text" id="f-student" list="studentlist" placeholder="مثال: عبدالله الخالدي" autocomplete="off">
+      <div class="pickwrap">
+        <input type="text" id="f-student" placeholder="اختر طالبًا أو اكتب اسمًا جديدًا" autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="f-sugg">
+        <button type="button" class="pickbtn" id="f-pick" aria-label="عرض الطلاب السابقين"><i class="chev" aria-hidden="true"></i></button>
+      </div>
+      <div class="sugg" id="f-sugg" role="listbox" aria-label="الطلاب السابقون" hidden></div>
       <datalist id="studentlist"></datalist>
       <p class="hint" id="f-hint" hidden style="margin:6px 0 0;text-align:start"></p>
     </div>
@@ -3036,9 +3056,57 @@ function openReviewFor(name){
   prefillFromLast();      // تملأ الصف والمادة والمدة ووقت البدء من آخر حصة له
   paintOpts();            // لا يضرّ تكرارها: تضمن ظهور النوع والعنوان حتى لو لم تجد التعبئة شيئًا
 }
+/* ---- اختيار الطالب من السابقين: القائمة تُفتح عند التركيز أو الكتابة أو زر السهم، والاختيار يملأ الاسم والصف والمادة ----
+   الترتيب: غير المؤرشفين أولًا ثم الأحدث حصةً. الكتابة الحرة باقية: اسم غير موجود = طالب جديد. */
+function lastLessonOf(name){ return lessons.filter(l=>(l.student||"")===name).sort((a,b)=>(b.ts||0)-(a.ts||0))[0] || null; }
+function studentChoices(q){
+  q = (q||"").trim();
+  return allStudents().filter(n=>n !== "بدون اسم" && (!q || n.includes(q)))
+    .map(n=>({n, last:lastLessonOf(n), arch:!!archived[n]}))
+    .sort((a,b)=>(a.arch - b.arch) || (((b.last&&b.last.ts)||0) - ((a.last&&a.last.ts)||0)) || a.n.localeCompare(b.n,"ar"));
+}
+/* all=true (زر السهم): كل الطلاب بصرف النظر عن المكتوب */
+function paintSugg(show, all){
+  const box = document.getElementById("f-sugg"), inp = document.getElementById("f-student"), btn = document.getElementById("f-pick");
+  const q = all ? "" : inp.value.trim();
+  const list = show ? studentChoices(q) : [];
+  /* لا حاجة للقائمة إن كان المكتوب اسمًا مطابقًا تمامًا لطالب واحد */
+  const open = show && (all || (list.length > 0 && !(list.length === 1 && list[0].n === q)));
+  box.hidden = !open;
+  inp.setAttribute("aria-expanded", open); btn.setAttribute("aria-expanded", open);
+  if(!open){ box.innerHTML = ""; return; }
+  if(!list.length){ box.innerHTML = `<p class="sg-empty">لا طلاب سابقون بعد — اكتب الاسم في الحقل.</p>`; return; }
+  box.innerHTML = list.map(x=>{
+    const g = x.last ? gradeOf(x.last.grade) : null, sj = x.last ? subjOf(x.last.subj) : null;
+    return `<button type="button" role="option" data-pick="${esc(x.n)}">
+      ${sj?`<i class="sg-dot" style="background:${sj.c}"></i>`:""}<b>${esc(x.n)}</b>
+      <small>${g?esc(g.l):""}${sj?" · "+esc(sj.l):""}${x.arch?" · مؤرشف":""}</small></button>`;
+  }).join("");
+  box.querySelectorAll("[data-pick]").forEach(b=>b.onclick=()=>pickStudent(b.dataset.pick));
+}
+function pickStudent(name){
+  const inp = document.getElementById("f-student");
+  inp.value = name;
+  _prefilledFor = null;            // اختيار صريح: تُعاد التعبئة حتى لو سبق ملء هذا الاسم
+  prefillFromLast();
+  paintSugg(false);
+  paintFormClash();
+  inp.blur();                      // يُخفي لوحة المفاتيح ليظهر الصف والمادة المعبَّآن
+}
+(function(){
+  const inp = document.getElementById("f-student"), box = document.getElementById("f-sugg"), btn = document.getElementById("f-pick");
+  inp.addEventListener("focus", ()=>paintSugg(true));
+  inp.addEventListener("input", ()=>paintSugg(true));
+  inp.addEventListener("keydown", e=>{ if(e.key === "Escape") paintSugg(false); });
+  btn.onclick = ()=>paintSugg(box.hidden, true);
+  /* تُغلق عند اللمس خارجها أو الانتقال إلى حقل آخر — لا عند فقد التركيز، كي لا تضيع النقرة على عنصر منها في الآيفون */
+  const outside = e=>{ if(!box.hidden && !(e.target.closest && e.target.closest(".pickwrap,.sugg"))) paintSugg(false); };
+  document.addEventListener("pointerdown", outside);
+  document.addEventListener("focusin", outside);
+})();
 document.getElementById("f-student").addEventListener("change", prefillFromLast);
 document.getElementById("f-student").addEventListener("input", e=>{ if(e.inputType==="insertReplacementText") prefillFromLast(); });
-function closeSheet(){ scrim.hidden = true; state.editing=null; state.occDate=null; state.fromWait=null; state.moveFrom=null; }
+function closeSheet(){ paintSugg(false); scrim.hidden = true; state.editing=null; state.occDate=null; state.fromWait=null; state.moveFrom=null; }
 /* «نقل إلى يوم آخر»: نموذج حصة جديدة مملوء ببيانات الموعد، بلا تكرار، وتاريخه اليوم التالي للموعد الأصلي */
 function openMove(id, ds){
   const l = lessons.find(x=>x.id===id); if(!l) return;
