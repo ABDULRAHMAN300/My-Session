@@ -557,6 +557,18 @@ img,svg,canvas{max-width:100%;height:auto}
 .accx{margin:12px 0 12px}
 .accx .minibtn{width:100%;min-height:46px}
 .accx .hint{margin:8px 0 0;text-align:start}
+/* مراجعة اختبار جماعية: قائمة طلاب الصف والمادة بمواعيدهم المتتالية */
+.grp{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.grp-sum{margin:0;padding:9px 12px;font-size:12.5px;color:var(--ink-soft);background:var(--surface-2)}
+.grp-sum b{color:var(--ink);font-family:var(--font-d)}
+.grp button{width:100%;display:flex;align-items:center;gap:10px;border:0;border-top:1px solid var(--line-soft);background:transparent;padding:9px 12px;min-height:48px;text-align:start}
+.grp button .gbox{flex-shrink:0;width:20px;height:20px;border-radius:6px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--on-violet,#fff)}
+.grp button[aria-checked="true"] .gbox{background:var(--violet);border-color:var(--violet)}
+.grp button b{flex:1;min-width:0;font-family:var(--font-d);font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp button small{flex-shrink:0;font-size:12px;color:var(--ink-soft)}
+.grp button[aria-checked="false"] b{color:var(--ink-soft);font-weight:400}
+.grp .gclash{color:var(--warn)}
+.grp-empty{margin:0;padding:12px;font-size:12.5px;color:var(--ink-soft)}
 /* اختيار الطالب في نموذج الحصة: قائمة الطلاب السابقين تحت الحقل، مع بقاء الكتابة الحرة */
 .pickwrap{position:relative}
 .pickwrap input{padding-inline-end:52px}
@@ -689,6 +701,11 @@ body{background:var(--bg)}
       <input type="number" inputmode="decimal" min="0" step="0.5" id="f-fee" placeholder="المبلغ بالدينار" hidden style="margin-top:8px">
       <p class="hint" id="f-bill-hint" style="margin:6px 0 0;text-align:start"></p>
     </div>
+    <div class="field" id="f-grp-field" hidden>
+      <label for="f-grp">المراجعة لمن؟</label>
+      <div class="opts" id="f-grp"></div>
+      <p class="hint" id="f-grp-hint" hidden style="margin:6px 0 0;text-align:start">اختر الصف والمادة واليوم ووقت البدء، فيُضاف لكل طالب موعد مراجعة يلي موعد من قبله مباشرة.</p>
+    </div>
     <div class="field">
       <label for="f-student">اسم الطالب</label>
       <div class="pickwrap">
@@ -717,6 +734,7 @@ body{background:var(--bg)}
       <label for="f-from">من الساعة</label>
       <input type="time" id="f-from" value="16:00" step="300">
       <p class="fclash" id="f-clash" role="status" hidden></p>
+      <div class="grp" id="f-grp-list" hidden></div>
     </div>
     <div class="field">
       <label for="f-dur">مدة الحصة</label>
@@ -3063,11 +3081,91 @@ document.getElementById("iinput").addEventListener("keydown", e=>{ if(e.key==="E
 
 /* ============ نافذة الحصة ============ */
 const scrim = document.getElementById("scrim");
-let draft = {kind:"normal", bill:"session", fee:"", grade:"10", subj:"chem", rep:{t:"none",d:[],until:""}, dur:90};
+let draft = {kind:"normal", bill:"session", fee:"", grade:"10", subj:"chem", rep:{t:"none",d:[],until:""}, dur:90, grp:false, grpOff:new Set()};
 
 function optButtons(el, items, cur, cb){
   el.innerHTML = items.map(it=>`<button class="opt" type="button" data-v="${it.v}" aria-pressed="${it.v===cur}">${it.dot?`<i style="background:${it.dot}"></i>`:""}${it.l}</button>`).join("");
   el.querySelectorAll(".opt").forEach(b=>b.onclick=()=>cb(b.dataset.v));
+}
+/* ---- مراجعة اختبار جماعية: كل طلاب صف ومادة في يوم واحد بمواعيد متتالية ----
+   الطلاب: غير المؤرشفين الذين لهم حصص بهذا الصف والمادة، مرتّبون بالاسم. يمكن استثناء طالب بالضغط عليه. */
+function groupStudents(grade, subj){
+  return allStudents().filter(n=>n !== "بدون اسم" && !archived[n] &&
+      lessons.some(l=>(l.student||"") === n && l.grade === grade && l.subj === subj))
+    .sort((a,b)=>a.localeCompare(b,"ar"));
+}
+/* المواعيد المتتالية للمشمولين فقط: [{n, from, to, clash}] */
+function groupPlan(){
+  const date = document.getElementById("f-date").value, start = document.getElementById("f-from").value;
+  const all = groupStudents(draft.grade, draft.subj);
+  const others = date ? lessonsOn(date).filter(o=>o._st !== "c" && o._st !== "p") : [];
+  let i = 0;
+  return all.map(n=>{
+    if(draft.grpOff.has(n) || !start) return {n, on:!draft.grpOff.has(n)};
+    const from = addMin(start, i * draft.dur), to = addMin(from, draft.dur); i++;
+    const clash = others.some(o=>o.student !== n && Math.abs(mins(o.from) - mins(from)) < 60);
+    return {n, on:true, from, to, clash};
+  });
+}
+function paintGroupList(){
+  const box = document.getElementById("f-grp-list");
+  box.hidden = !draft.grp;
+  if(!draft.grp){ box.innerHTML = ""; return; }
+  const plan = groupPlan(), on = plan.filter(x=>x.on && x.from);
+  if(!plan.length){ box.innerHTML = `<p class="grp-empty">لا طلاب لهم حصص بهذا الصف والمادة. غيّر الصف أو المادة.</p>`; return; }
+  const sum = on.length
+    ? `<b>${on.length}</b> ${on.length === 1 ? "طالب" : (on.length === 2 ? "طالبان" : (on.length <= 10 ? "طلاب" : "طالبًا"))} · من <bdi>${fmtT(on[0].from)}</bdi> إلى <bdi>${fmtT(on[on.length-1].to)}</bdi>`
+    : "لم يُختر أي طالب.";
+  box.innerHTML = `<p class="grp-sum">${sum}</p>` + plan.map(x=>`
+    <button type="button" role="checkbox" aria-checked="${x.on}" data-grp="${esc(x.n)}">
+      <span class="gbox" aria-hidden="true">${x.on?"✓":""}</span><b>${esc(x.n)}</b>
+      <small>${x.on && x.from ? `<bdi>${fmtT(x.from)}</bdi> – <bdi>${fmtT(x.to)}</bdi>${x.clash?` <span class="gclash">· يتعارض</span>`:""}` : "غير مشمول"}</small>
+    </button>`).join("");
+  box.querySelectorAll("[data-grp]").forEach(b=>b.onclick=()=>{
+    const n = b.dataset.grp;
+    if(draft.grpOff.has(n)) draft.grpOff.delete(n); else draft.grpOff.add(n);
+    paintGroupList();
+  });
+}
+["f-date","f-from"].forEach(id=>{
+  const el = document.getElementById(id);
+  el.addEventListener("input", ()=>{ if(draft.grp) paintGroupList(); });
+  el.addEventListener("change", ()=>{ if(draft.grp) paintGroupList(); });
+});
+/* حفظ المراجعة الجماعية في خطوة واحدة قابلة للتراجع */
+function saveGroupReview(show){
+  const date = document.getElementById("f-date").value, start = document.getElementById("f-from").value;
+  if(!date){ show("اختر تاريخ المراجعة."); return; }
+  if(!start){ show("حدّد وقت البدء."); return; }
+  const subjV = resolveSubj(draft.subj, "f-sname");
+  if(!subjV){ show("اكتب اسم المادة."); document.getElementById("f-sname").focus(); return; }
+  draft.subj = subjV;
+  const fee = draft.bill === "fee" ? Number(document.getElementById("f-fee").value) : 0;
+  if(draft.bill === "fee" && !(fee > 0)){ show("اكتب مبلغ المراجعة."); document.getElementById("f-fee").focus(); return; }
+  const plan = groupPlan().filter(x=>x.on && x.from);
+  if(!plan.length){ show("اختر طالبًا واحدًا على الأقل."); return; }
+  if(mins(start) + plan.length * draft.dur > 1440){ show("المواعيد تتجاوز منتصف الليل. اختر وقت بدء أبكر أو استثنِ بعض الطلاب."); return; }
+  const note = document.getElementById("f-note").value.trim();
+  /* حصة الطالب العادية في اليوم نفسه تحلّ المراجعة محلّها، كما في المراجعة الفردية */
+  const dups = lessonsOn(date).filter(o=>plan.some(x=>x.n === o.student) && !isReview(o) && !o.done && !o._st);
+  const made = plan.map((x, i)=>({
+    id:"l"+Date.now().toString(36)+i.toString(36)+Math.random().toString(36).slice(2,6),
+    student:x.n, kind:"review", bill: fee > 0 ? "fee" : "session", fee: fee > 0 ? fee : 0,
+    grade:draft.grade, subj:draft.subj, date, from:x.from, to:x.to, note,
+    done:false, rep:{t:"none", d:[], until:""}, doneOn:{}, skip:[], stat:{}, ov:{}, ts:Date.now()+i
+  }));
+  state.sel = date;
+  const d = parse(date); state.cur = {y:d.getFullYear(), m:d.getMonth()};
+  closeSheet();
+  withUndo("أُضيفت "+made.length+" مراجعة اختبار", ()=>{
+    dups.forEach(o=>{
+      const b = lessons.find(x=>x.id === o.id); if(!b) return;
+      if(isRep(b)) lessons[lessons.indexOf(b)] = Object.assign({}, b, {skip:(b.skip||[]).concat(date)});
+      else lessons = lessons.filter(x=>x.id !== b.id);
+    });
+    made.forEach(l=>lessons.push(l));
+    save(); render();
+  });
 }
 function paintOpts(){
   const cur = state.editing ? lessons.find(l=>l.id===state.editing) : null;
@@ -3082,6 +3180,16 @@ function paintOpts(){
     : (isRev ? "مراجعة اختبار جديدة" : "موعد جديد");
   document.getElementById("f-kind-hint").hidden = !isRev;
   document.getElementById("f-bill-field").hidden = !isRev;
+  /* مراجعة جماعية: لموعد جديد فقط (لا عند التعديل ولا النقل) */
+  const canGrp = isRev && !cur && !state.moveFrom;
+  if(!canGrp) draft.grp = false;
+  document.getElementById("f-grp-field").hidden = !canGrp;
+  optButtons(document.getElementById("f-grp"), [{v:"one",l:"طالب واحد"},{v:"all",l:"كل طلاب الصف والمادة"}], draft.grp ? "all" : "one",
+    v=>{ draft.grp = v === "all"; if(draft.grp){ draft.dur = 60; draft.grpOff = new Set(); } paintOpts(); });
+  document.getElementById("f-grp-hint").hidden = !draft.grp;
+  document.getElementById("f-student").closest(".field").hidden = draft.grp;
+  if(draft.grp) paintSugg(false);
+  paintGroupList();
   optButtons(document.getElementById("f-bill"), [{v:"session",l:"ضمن الحصص"},{v:"fee",l:"مبلغ على الحساب"}], draft.bill,
     v=>{ draft.bill=v; paintOpts(); });
   const feeEl = document.getElementById("f-fee");
@@ -3137,6 +3245,7 @@ function formClashes(){
 }
 function paintFormClash(){
   const el = document.getElementById("f-clash"); if(!el || scrim.hidden) return;
+  if(draft.grp){ el.hidden = true; return; }       // في المراجعة الجماعية يظهر التعارض بجانب كل طالب
   const c = formClashes();
   el.hidden = !c.length;
   if(c.length) el.innerHTML = "يتعارض مع: " + c.map(o=>`<b>${esc(o.student||"بدون اسم")}</b> <bdi>${fmtT(o.from)}</bdi>`).join("، ");
@@ -3158,7 +3267,8 @@ function openSheet(les, date, occDate){
     subj:  les ? (les.subj||"chem") : draft.subj,
     rep:   les && les.rep ? {t:les.rep.t||"none", d:(les.rep.d||[]).slice(), until:les.rep.until||""}
                           : {t:"none", d:[], until:""},
-    dur:   les ? nearestDur(mins(shown.to||"17:30") - mins(shown.from||"16:00")) : draft.dur
+    dur:   les ? nearestDur(mins(shown.to||"17:30") - mins(shown.from||"16:00")) : draft.dur,
+    grp:   false, grpOff: new Set()
   };
   const ds = les ? les.date : (date || state.sel);
   const repeating = les && isRep(les);
@@ -3355,6 +3465,7 @@ document.getElementById("f-save").onclick = ()=>{
   const from = document.getElementById("f-from").value;
   const to   = addMin(from, draft.dur);
   const show = t => { msg.textContent = t; msg.hidden = false; };
+  if(draft.grp && draft.kind === "review" && !state.editing && !state.moveFrom){ saveGroupReview(show); return; }
   if(!student){ show("اكتب اسم الطالب."); document.getElementById("f-student").focus(); return; }
   if(!date){ show("اختر تاريخ الحصة."); return; }
   if(!from){ show("حدّد وقت البدء."); return; }
