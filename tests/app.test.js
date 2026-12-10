@@ -1254,3 +1254,79 @@ test("كشف الحسابات: الزر يحمّل المكتبة والخط ث�
   assert.equal(asked.length, 2, "الخط لا يُحمَّل مرتين");
   assert.deepEqual(app.errors, []);
 });
+
+/* ===== مراجعة اختبار جماعية لكل طلاب الصف والمادة ===== */
+async function groupApp() {
+  const app = await loadApp();
+  const { d, t, w } = app;
+  const today = t.today();
+  // ثلاثة طلاب حادي عشر كيمياء، وطالب عاشر، وطالب حادي عشر فيزياء
+  const mk = (id, student, grade, subj, date, from) => ({ id, student, kind: "normal", grade, subj, date, from, to: "17:30", note: "", done: false, rep: { t: "none", d: [], until: "" }, doneOn: {}, skip: [], stat: {}, ts: 1 });
+  t.lessons().push(mk("a", "أحمد", "11", "chem", "2026-09-01", "16:00"), mk("b", "بدر", "11", "chem", "2026-09-02", "16:00"), mk("c", "جاسم", "11", "chem", "2026-09-03", "16:00"),
+    mk("x", "عاشر", "10", "chem", "2026-09-04", "16:00"), mk("y", "فيزيائي", "11", "phys", "2026-09-05", "16:00"),
+    mk("n", "بدر", "11", "chem", today, "20:00"));   // حصة بدر العادية اليوم
+  w.bumpMemo(); w.render();
+  d.querySelector("[data-add]").click();
+  d.querySelector('#f-kind [data-v="review"]').click();
+  d.querySelector('#f-grade [data-v="11"]').click();
+  d.querySelector('#f-subj [data-v="chem"]').click();
+  d.querySelector('#f-grp [data-v="all"]').click();
+  d.getElementById("f-date").value = today;
+  const f = d.getElementById("f-from"); f.value = "16:00"; f.dispatchEvent(new w.Event("input"));
+  return { app, today };
+}
+
+test("مراجعة جماعية: تعرض طلاب الصف والمادة فقط بمواعيد متتالية ساعة لكل طالب", async () => {
+  const { app } = await groupApp();
+  const { d } = app;
+  assert.equal(d.getElementById("f-student").closest(".field").hidden, true, "حقل اسم الطالب يختفي");
+  const rows = [...d.querySelectorAll("#f-grp-list [data-grp]")];
+  assert.deepEqual(rows.map(r => r.dataset.grp), ["أحمد", "بدر", "جاسم"]);
+  assert.ok(rows[0].textContent.includes("4:00") && rows[0].textContent.includes("5:00"));
+  assert.ok(rows[2].textContent.includes("6:00") && rows[2].textContent.includes("7:00"));
+  assert.ok(d.querySelector(".grp-sum").textContent.includes("3"));
+  rows[1].click();   // استثناء بدر
+  const again = [...d.querySelectorAll("#f-grp-list [data-grp]")];
+  assert.equal(again[1].getAttribute("aria-checked"), "false");
+  assert.ok(again[2].textContent.includes("5:00") && again[2].textContent.includes("6:00"), "جاسم يتقدّم مكان بدر");
+  d.getElementById("f-cancel").click();
+  assert.deepEqual(app.errors, []);
+});
+
+test("مراجعة جماعية: الحفظ يضيف مراجعة لكل طالب، تحلّ محلّ حصته العادية ذلك اليوم، و«تراجع» يعيد كل شيء", async () => {
+  const { app, today } = await groupApp();
+  const { d, t } = app;
+  const before = t.lessons().length;
+  d.getElementById("f-save").click();
+  const revs = t.lessons().filter(l => l.kind === "review").sort((a, b) => a.from.localeCompare(b.from));
+  assert.deepEqual(plain(revs.map(l => [l.student, l.from, l.to])), [["أحمد", "16:00", "17:00"], ["بدر", "17:00", "18:00"], ["جاسم", "18:00", "19:00"]]);
+  assert.ok(revs.every(l => l.date === today && l.grade === "11" && l.subj === "chem" && l.rep.t === "none"));
+  assert.equal(t.lessons().some(l => l.id === "n"), false, "حصة بدر العادية حلّت المراجعة محلّها");
+  assert.equal(d.getElementById("scrim").hidden, true);
+  d.getElementById("undo-btn").click();
+  assert.equal(t.lessons().length, before);
+  assert.equal(t.lessons().filter(l => l.kind === "review").length, 0);
+  assert.ok(t.lessons().some(l => l.id === "n"), "عادت حصة بدر");
+  assert.deepEqual(app.errors, []);
+});
+
+test("مراجعة جماعية: بلا طلاب مختارين أو بتجاوز منتصف الليل لا يُحفظ شيء، والعودة إلى «طالب واحد» تعيد الحقل", async () => {
+  const { app } = await groupApp();
+  const { d, t, w } = app;
+  [...d.querySelectorAll("#f-grp-list [data-grp]")].forEach(() => d.querySelector('#f-grp-list [aria-checked="true"]').click());
+  d.getElementById("f-save").click();
+  assert.equal(d.getElementById("f-msg").textContent, "اختر طالبًا واحدًا على الأقل.");
+  [...d.querySelectorAll("#f-grp-list [data-grp]")].forEach(b => b.click());
+  [...d.querySelectorAll("#f-grp-list [aria-checked='false']")].forEach(b => b.click());
+  const f = d.getElementById("f-from"); f.value = "22:30"; f.dispatchEvent(new w.Event("input"));
+  d.getElementById("f-save").click();
+  assert.ok(d.getElementById("f-msg").textContent.includes("منتصف الليل"));
+  assert.equal(t.lessons().filter(l => l.kind === "review").length, 0);
+  d.querySelector('#f-grp [data-v="one"]').click();
+  assert.equal(d.getElementById("f-student").closest(".field").hidden, false);
+  assert.equal(d.getElementById("f-grp-list").hidden, true);
+  d.getElementById("f-cancel").click();
+  d.querySelector("[data-edit]").click();
+  assert.equal(d.getElementById("f-grp-field").hidden, true, "لا خيار جماعي عند تعديل حصة موجودة");
+  assert.deepEqual(app.errors, []);
+});
